@@ -144,7 +144,17 @@ std::vector<Continuation::Command> Bmv2V1ModelProgramInfo::processDeclaration(
         auto *egressPortVar =
             new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
                            new IR::PathExpression("*standard_metadata"), "egress_port");
-        auto *portStmt = new IR::AssignmentStatement(egressPortVar, getTargetOutputPortVar());
+        // For an I2E clone, processClone has already set egress_port to the clone session's
+        // output port; do not overwrite it with the original packet's egress_spec.
+        const auto *instanceBitType = IR::Type_Bits::get(32);
+        const auto *instanceTypeVar = new IR::Member(
+            instanceBitType, new IR::PathExpression("*standard_metadata"), "instance_type");
+        const auto *notIngressClone = new IR::Neq(
+            instanceTypeVar,
+            IR::Constant::get(instanceBitType, BMv2Constants::PKT_INSTANCE_TYPE_INGRESS_CLONE));
+        auto *portStmt = new IR::IfStatement(
+            notIngressClone,
+            new IR::AssignmentStatement(egressPortVar, getTargetOutputPortVar()), nullptr);
         cmds.emplace_back(portStmt);
 
         /// If the the vector of permitted port ranges is not empty, set the restrictions on the
