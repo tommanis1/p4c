@@ -520,7 +520,7 @@ const Bmv2V1ModelExprStepper::ExternMethodImpls<Bmv2V1ModelExprStepper>
                  const auto &fieldRef = ToolsVariables::convertReference(hashOutput);
                  if (argsAreTainted) {
                      nextState.set(fieldRef, stepper.programInfo.createTargetUninitialized(
-                                                 fieldRef->type, false));
+                                                 fieldRef->type, true));
                  } else {
                      const auto *concolicVar = new IR::ConcolicVariable(
                          fieldRef->type, externName, &externInfo.externArguments,
