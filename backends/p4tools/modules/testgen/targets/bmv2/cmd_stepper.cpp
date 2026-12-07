@@ -85,7 +85,10 @@ void Bmv2V1ModelCmdStepper::initializeTargetEnvironment(ExecutionState &nextStat
     const auto *oneBitType = IR::Type_Bits::get(1);
     nextState.set(programInfo.getTargetInputPortVar(),
                   ToolsVariables::getSymbolicVariable(nineBitType, "bmv2_ingress_port"_cs));
-    // BMv2 implicitly sets the output port to 0.
+    // BMv2 implicitly sets egress_spec and egress_port to 0 before ingress.
+    const auto *egressSpecVar =
+        new IR::Member(nineBitType, new IR::PathExpression("*standard_metadata"), "egress_spec");
+    nextState.set(egressSpecVar, IR::Constant::get(nineBitType, 0));
     nextState.set(programInfo.getTargetOutputPortVar(), IR::Constant::get(nineBitType, 0));
     // Initialize parser_err with no error.
     const auto *parserErrVar =

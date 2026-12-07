@@ -121,6 +121,16 @@ std::vector<Continuation::Command> Bmv2V1ModelProgramInfo::processDeclaration(
     const auto *archMember = getArchSpec().getArchMember(blockIdx);
 
     std::vector<Continuation::Command> cmds;
+    // In BMv2 simple_switch, standard_metadata.egress_spec is reset before entering egress so
+    // that dropping in egress requires an explicit mark_to_drop() call inside egress.
+    if ((archMember->blockName == "Egress")) {
+        auto *egressSpecVar =
+            new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
+                           new IR::PathExpression("*standard_metadata"), "egress_spec");
+        auto *resetSpecStmt = new IR::AssignmentStatement(
+            egressSpecVar, IR::Constant::get(egressSpecVar->type, 0));
+        cmds.emplace_back(resetSpecStmt);
+    }
     // Copy-in.
     const auto *copyInCall = new IR::MethodCallStatement(Utils::generateInternalMethodCall(
         "copy_in", {IR::StringLiteral::get(typeDecl->name)}, IR::Type_Void::get(),
@@ -141,10 +151,13 @@ std::vector<Continuation::Command> Bmv2V1ModelProgramInfo::processDeclaration(
     // Update some metadata variables for egress processing after we are done with Ingress
     // processing. For example, the egress port.
     if ((archMember->blockName == "Ingress")) {
+        auto *egressSpecVar =
+            new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
+                           new IR::PathExpression("*standard_metadata"), "egress_spec");
         auto *egressPortVar =
             new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
                            new IR::PathExpression("*standard_metadata"), "egress_port");
-        auto *portStmt = new IR::AssignmentStatement(egressPortVar, getTargetOutputPortVar());
+        auto *portStmt = new IR::AssignmentStatement(egressPortVar, egressSpecVar);
         cmds.emplace_back(portStmt);
 
         /// If the the vector of permitted port ranges is not empty, set the restrictions on the
@@ -169,6 +182,14 @@ std::vector<Continuation::Command> Bmv2V1ModelProgramInfo::processDeclaration(
         mcastGroupVar = new IR::Neq(mcastGroupVar, IR::Constant::get(IR::Type_Bits::get(16), 0));
         auto *mcastStmt = new IR::IfStatement(mcastGroupVar, dropStmt, nullptr);
         cmds.emplace_back(mcastStmt);
+
+        // In BMv2 simple_switch, packets marked to drop in ingress (egress_spec == DROP_PORT)
+        // are dropped by the traffic manager before entering egress, so writes to egress_spec in
+        // egress cannot resurrect them.
+        const IR::Expression *ingressDropCond = new IR::Equ(
+            IR::Constant::get(egressPortVar->type, BMv2Constants::DROP_PORT), egressPortVar);
+        auto *ingressDropStmt = new IR::IfStatement(ingressDropCond, dropStmt, nullptr);
+        cmds.emplace_back(ingressDropStmt);
     }
     // After some specific pipelines (deparsers), we have to append the remaining packet
     // payload. We use an extern call for this.
@@ -195,13 +216,19 @@ IR::StateVariable Bmv2V1ModelProgramInfo::getTargetInputPortVar() const {
 IR::StateVariable Bmv2V1ModelProgramInfo::getTargetOutputPortVar() const {
     return IR::StateVariable(new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
                                             new IR::PathExpression("*standard_metadata"),
-                                            "egress_spec"));
+                                            "egress_port"));
 }
 
 const IR::Expression *Bmv2V1ModelProgramInfo::dropIsActive() const {
+    const auto *egressSpecVar =
+        new IR::Member(IR::Type_Bits::get(BMv2Constants::PORT_BIT_WIDTH),
+                       new IR::PathExpression("*standard_metadata"), "egress_spec");
     const auto &egressPortVar = getTargetOutputPortVar();
-    return new IR::Equ(IR::Constant::get(egressPortVar->type, BMv2Constants::DROP_PORT),
-                       egressPortVar);
+    return new IR::LOr(
+        new IR::Equ(IR::Constant::get(egressSpecVar->type, BMv2Constants::DROP_PORT),
+                    egressSpecVar),
+        new IR::Equ(IR::Constant::get(egressPortVar->type, BMv2Constants::DROP_PORT),
+                    egressPortVar));
 }
 
 const IR::Type_Bits *Bmv2V1ModelProgramInfo::getParserErrorType() const { return &PARSER_ERR_BITS; }
